@@ -1,103 +1,392 @@
-import Image from "next/image";
+"use client";
 
-export default function Home() {
+import React, { useEffect, useRef, useState } from "react";
+
+type Reminder = {
+  id: number;
+  title: string;
+  datetimeISO: string; // stored as ISO string
+  note?: string;
+  done: boolean;
+};
+
+export default function ReminderApp() {
+  const [title, setTitle] = useState("");
+  const [datetime, setDatetime] = useState(""); // value for <input type="datetime-local">
+  const [note, setNote] = useState("");
+  const [reminders, setReminders] = useState<Reminder[]>([]);
+  const [editingId, setEditingId] = useState<number | null>(null);
+
+  // Keep track of timeouts so we can clear them on updates/unmount
+  const timeoutsRef = useRef<Record<number, number>>({});
+
+  // load from localStorage on mount
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem("reminders_v1");
+      if (raw) {
+        const parsed: Reminder[] = JSON.parse(raw);
+        setReminders(parsed);
+      }
+    } catch {
+      // ignore parse errors
+    }
+  }, []);
+
+  // persist + schedule notifications whenever reminders change
+  useEffect(() => {
+    // persist
+    try {
+      localStorage.setItem("reminders_v1", JSON.stringify(reminders));
+    } catch {
+      // ignore
+    }
+
+    // clear previous timeouts
+    Object.values(timeoutsRef.current).forEach((to) => {
+      window.clearTimeout(to);
+    });
+    timeoutsRef.current = {};
+
+    // schedule new timeouts for upcoming (not done) reminders
+    const MAX_TIMEOUT = 2147483647; // max safe setTimeout (~24.8 days)
+    reminders.forEach((r) => {
+      if (r.done) return;
+      const ms = new Date(r.datetimeISO).getTime() - Date.now();
+      if (ms > 0 && ms <= MAX_TIMEOUT) {
+        const id = window.setTimeout(() => {
+          // show alert and mark as done (only if still present)
+          alert(`Reminder: ${r.title}\n${r.note ?? ""}`);
+          setReminders((prev) =>
+            prev.map((p) => (p.id === r.id ? { ...p, done: true } : p))
+          );
+        }, ms);
+        timeoutsRef.current[r.id] = id;
+      }
+    });
+
+    // cleanup on unmount
+    return () => {
+      Object.values(timeoutsRef.current).forEach((to) => {
+        window.clearTimeout(to);
+      });
+      timeoutsRef.current = {};
+    };
+  }, [reminders]);
+
+  const resetForm = () => {
+    setTitle("");
+    setDatetime("");
+    setNote("");
+    setEditingId(null);
+  };
+
+  // convert ISO string to datetime-local input value "YYYY-MM-DDTHH:mm"
+  const toInputDatetime = (iso: string) => {
+    const d = new Date(iso);
+    const pad = (n: number) => String(n).padStart(2, "0");
+    const YYYY = d.getFullYear();
+    const MM = pad(d.getMonth() + 1);
+    const DD = pad(d.getDate());
+    const hh = pad(d.getHours());
+    const mm = pad(d.getMinutes());
+    return `${YYYY}-${MM}-${DD}T${hh}:${mm}`;
+  };
+
+  const handleAddOrUpdate = () => {
+    if (!title.trim() || !datetime) {
+      // simple validation
+      return;
+    }
+
+    const iso = new Date(datetime).toISOString();
+
+    if (editingId === null) {
+      const newReminder: Reminder = {
+        id: Date.now(),
+        title: title.trim(),
+        datetimeISO: iso,
+        note: note.trim() || undefined,
+        done: false,
+      };
+      setReminders((prev) => [...prev, newReminder].sort((a,b) => new Date(a.datetimeISO).getTime() - new Date(b.datetimeISO).getTime()));
+      resetForm();
+    } else {
+      setReminders((prev) =>
+        prev
+          .map((r) =>
+            r.id === editingId
+              ? { ...r, title: title.trim(), datetimeISO: iso, note: note.trim() || undefined }
+              : r
+          )
+          .sort((a,b) => new Date(a.datetimeISO).getTime() - new Date(b.datetimeISO).getTime())
+      );
+      resetForm();
+    }
+  };
+
+  const handleEdit = (id: number) => {
+    const r = reminders.find((x) => x.id === id);
+    if (!r) return;
+    setEditingId(r.id);
+    setTitle(r.title);
+    setDatetime(toInputDatetime(r.datetimeISO));
+    setNote(r.note ?? "");
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
+  const handleDelete = (id: number) => {
+    setReminders((prev) => prev.filter((r) => r.id !== id));
+  };
+
+  const toggleDone = (id: number) => {
+    setReminders((prev) => prev.map((r) => (r.id === id ? { ...r, done: !r.done } : r)));
+  };
+
+  const clearAll = () => {
+    if (!confirm("Are you sure you want to delete all reminders?")) return;
+    setReminders([]);
+  };
+
+  // split upcoming vs past
+  const upcoming = reminders.filter((r) => !r.done && new Date(r.datetimeISO).getTime() >= Date.now()).sort((a,b)=>new Date(a.datetimeISO).getTime()-new Date(b.datetimeISO).getTime());
+  const past = reminders.filter((r) => r.done || new Date(r.datetimeISO).getTime() < Date.now()).sort((a,b)=>new Date(b.datetimeISO).getTime()-new Date(a.datetimeISO).getTime());
+
   return (
-    <div className="font-sans grid grid-rows-[20px_1fr_20px] items-center justify-items-center min-h-screen p-8 pb-20 gap-16 sm:p-20">
-      <main className="flex flex-col gap-[32px] row-start-2 items-center sm:items-start">
-        <Image
-          className="dark:invert"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={180}
-          height={38}
-          priority
-        />
-        <ol className="font-mono list-inside list-decimal text-sm/6 text-center sm:text-left">
-          <li className="mb-2 tracking-[-.01em]">
-            Get started by editing{" "}
-            <code className="bg-black/[.05] dark:bg-white/[.06] font-mono font-semibold px-1 py-0.5 rounded">
-              src/app/page.tsx
-            </code>
-            .
-          </li>
-          <li className="tracking-[-.01em]">
-            Save and see your changes instantly.
-          </li>
-        </ol>
+    <main
+      style={{
+        fontFamily: "Inter, Arial, sans-serif",
+        background: "#f3f6fb",
+        minHeight: "100vh",
+        padding: "28px",
+      }}
+    >
+      <section
+        style={{
+          maxWidth: 900,
+          margin: "0 auto 28px",
+          background: "white",
+          padding: 20,
+          borderRadius: 12,
+          boxShadow: "0 6px 20px rgba(10,20,40,0.06)",
+        }}
+      >
+        <h1 style={{ margin: 0, fontSize: 28, fontWeight: 800, color: "#0b5cff" }}>
+          ⏰ Reminder App
+        </h1>
+        <p style={{ marginTop: 8, color: "#475569" }}>
+          Add reminders with date & time. If this page is open, you'll get an alert when a reminder time arrives.
+        </p>
 
-        <div className="flex gap-4 items-center flex-col sm:flex-row">
-          <a
-            className="rounded-full border border-solid border-transparent transition-colors flex items-center justify-center bg-foreground text-background gap-2 hover:bg-[#383838] dark:hover:bg-[#ccc] font-medium text-sm sm:text-base h-10 sm:h-12 px-4 sm:px-5 sm:w-auto"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={20}
-              height={20}
+        {/* Form */}
+        <div style={{ display: "grid", gap: 10, marginTop: 16 }}>
+          <input
+            type="text"
+            placeholder="Reminder title"
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            style={{ padding: 10, borderRadius: 8, border: "1px solid #e6eef9" }}
+          />
+
+          <div style={{ display: "flex", gap: 10 }}>
+            <input
+              type="datetime-local"
+              value={datetime}
+              onChange={(e) => setDatetime(e.target.value)}
+              style={{ padding: 10, borderRadius: 8, border: "1px solid #e6eef9", flex: 1 }}
             />
-            Deploy now
-          </a>
-          <a
-            className="rounded-full border border-solid border-black/[.08] dark:border-white/[.145] transition-colors flex items-center justify-center hover:bg-[#f2f2f2] dark:hover:bg-[#1a1a1a] hover:border-transparent font-medium text-sm sm:text-base h-10 sm:h-12 px-4 sm:px-5 w-full sm:w-auto md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Read our docs
-          </a>
+            <button
+              onClick={handleAddOrUpdate}
+              style={{
+                padding: "10px 14px",
+                borderRadius: 8,
+                background: "#0b5cff",
+                color: "white",
+                border: "none",
+                fontWeight: 700,
+                cursor: "pointer",
+              }}
+            >
+              {editingId === null ? "Add Reminder" : "Update Reminder"}
+            </button>
+            {editingId !== null && (
+              <button
+                onClick={resetForm}
+                style={{
+                  padding: "10px 12px",
+                  borderRadius: 8,
+                  background: "#6b7280",
+                  color: "white",
+                  border: "none",
+                  cursor: "pointer",
+                }}
+              >
+                Cancel
+              </button>
+            )}
+          </div>
+
+          <textarea
+            placeholder="Optional note"
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+            style={{ padding: 10, borderRadius: 8, border: "1px solid #e6eef9", minHeight: 80 }}
+          />
         </div>
-      </main>
-      <footer className="row-start-3 flex gap-[24px] flex-wrap items-center justify-center">
-        <a
-          className="flex items-center gap-2 hover:underline hover:underline-offset-4"
-          href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <Image
-            aria-hidden
-            src="/file.svg"
-            alt="File icon"
-            width={16}
-            height={16}
-          />
-          Learn
-        </a>
-        <a
-          className="flex items-center gap-2 hover:underline hover:underline-offset-4"
-          href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <Image
-            aria-hidden
-            src="/window.svg"
-            alt="Window icon"
-            width={16}
-            height={16}
-          />
-          Examples
-        </a>
-        <a
-          className="flex items-center gap-2 hover:underline hover:underline-offset-4"
-          href="https://nextjs.org?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <Image
-            aria-hidden
-            src="/globe.svg"
-            alt="Globe icon"
-            width={16}
-            height={16}
-          />
-          Go to nextjs.org →
-        </a>
-      </footer>
-    </div>
+      </section>
+
+      <section style={{ maxWidth: 900, margin: "0 auto", display: "grid", gap: 16 }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+          <h2 style={{ margin: 0, fontSize: 20, color: "#0b5cff" }}>Upcoming Reminders</h2>
+          <div style={{ color: "#475569" }}>{upcoming.length} upcoming</div>
+        </div>
+
+        {upcoming.length === 0 ? (
+          <div style={{ padding: 16, background: "white", borderRadius: 8, color: "#6b7280" }}>
+            No upcoming reminders.
+          </div>
+        ) : (
+          upcoming.map((r) => (
+            <div
+              key={r.id}
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                background: "white",
+                padding: 12,
+                borderRadius: 8,
+                border: "1px solid #e6eef9",
+                gap: 12,
+              }}
+            >
+              <div style={{ flex: 1 }}>
+                <div style={{ fontWeight: 700 }}>{r.title}</div>
+                <div style={{ color: "#475569", fontSize: 13 }}>{new Date(r.datetimeISO).toLocaleString()}</div>
+                {r.note && <div style={{ marginTop: 6, color: "#6b7280" }}>{r.note}</div>}
+              </div>
+
+              <div style={{ display: "flex", gap: 8 }}>
+                <button
+                  onClick={() => toggleDone(r.id)}
+                  style={{
+                    padding: "8px 10px",
+                    borderRadius: 8,
+                    background: "#10b981",
+                    color: "white",
+                    border: "none",
+                    cursor: "pointer",
+                  }}
+                >
+                  Mark Done
+                </button>
+                <button
+                  onClick={() => handleEdit(r.id)}
+                  style={{
+                    padding: "8px 10px",
+                    borderRadius: 8,
+                    background: "#f59e0b",
+                    color: "white",
+                    border: "none",
+                    cursor: "pointer",
+                  }}
+                >
+                  Edit
+                </button>
+                <button
+                  onClick={() => handleDelete(r.id)}
+                  style={{
+                    padding: "8px 10px",
+                    borderRadius: 8,
+                    background: "#ef4444",
+                    color: "white",
+                    border: "none",
+                    cursor: "pointer",
+                  }}
+                >
+                  Delete
+                </button>
+              </div>
+            </div>
+          ))
+        )}
+
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 8 }}>
+          <h2 style={{ margin: 0, fontSize: 20, color: "#0b5cff" }}>Past / Completed</h2>
+          <div style={{ display: "flex", gap: 8 }}>
+            <button
+              onClick={clearAll}
+              style={{
+                padding: "8px 10px",
+                borderRadius: 8,
+                background: "#ef4444",
+                color: "white",
+                border: "none",
+                cursor: "pointer",
+              }}
+            >
+              Clear All
+            </button>
+          </div>
+        </div>
+
+        {past.length === 0 ? (
+          <div style={{ padding: 16, background: "white", borderRadius: 8, color: "#6b7280" }}>
+            No past or completed reminders.
+          </div>
+        ) : (
+          past.map((r) => (
+            <div
+              key={r.id}
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                background: "#f8fafc",
+                padding: 12,
+                borderRadius: 8,
+                border: "1px solid #e6eef9",
+                gap: 12,
+              }}
+            >
+              <div style={{ flex: 1 }}>
+                <div style={{ fontWeight: 700, textDecoration: r.done ? "line-through" : undefined }}>{r.title}</div>
+                <div style={{ color: "#475569", fontSize: 13 }}>{new Date(r.datetimeISO).toLocaleString()}</div>
+                {r.note && <div style={{ marginTop: 6, color: "#6b7280" }}>{r.note}</div>}
+              </div>
+
+              <div style={{ display: "flex", gap: 8 }}>
+                <button
+                  onClick={() => toggleDone(r.id)}
+                  style={{
+                    padding: "8px 10px",
+                    borderRadius: 8,
+                    background: r.done ? "#6b7280" : "#10b981",
+                    color: "white",
+                    border: "none",
+                    cursor: "pointer",
+                  }}
+                >
+                  {r.done ? "Undo" : "Mark Done"}
+                </button>
+                <button
+                  onClick={() => handleDelete(r.id)}
+                  style={{
+                    padding: "8px 10px",
+                    borderRadius: 8,
+                    background: "#ef4444",
+                    color: "white",
+                    border: "none",
+                    cursor: "pointer",
+                  }}
+                >
+                  Delete
+                </button>
+              </div>
+            </div>
+          ))
+        )}
+      </section>
+    </main>
   );
 }
